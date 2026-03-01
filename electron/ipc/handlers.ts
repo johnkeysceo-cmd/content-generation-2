@@ -56,6 +56,11 @@ function sampleCursorPoint() {
   if (activeCursorSamples.length > MAX_CURSOR_SAMPLES) {
     activeCursorSamples.shift()
   }
+  
+  // Log every 100 samples to verify capture is working
+  if (activeCursorSamples.length % 100 === 0) {
+    console.log(`Cursor samples captured: ${activeCursorSamples.length}`)
+  }
 }
 
 export function registerIpcHandlers(
@@ -115,12 +120,19 @@ export function registerIpcHandlers(
       currentVideoPath = videoPath;
 
       const telemetryPath = `${videoPath}.cursor.json`
-      if (pendingCursorSamples.length > 0) {
-        await fs.writeFile(
-          telemetryPath,
-          JSON.stringify({ version: CURSOR_TELEMETRY_VERSION, samples: pendingCursorSamples }, null, 2),
-          'utf-8'
-        )
+      const sampleCount = pendingCursorSamples.length
+      
+      // Always create the telemetry file, even if empty (for debugging)
+      await fs.writeFile(
+        telemetryPath,
+        JSON.stringify({ version: CURSOR_TELEMETRY_VERSION, samples: pendingCursorSamples }, null, 2),
+        'utf-8'
+      )
+      
+      if (sampleCount > 0) {
+        console.log(`Cursor telemetry saved: ${sampleCount} samples to ${telemetryPath}`)
+      } else {
+        console.warn(`Cursor telemetry file created with 0 samples: ${telemetryPath} (cursor capture may not have worked)`)
       }
       pendingCursorSamples = []
 
@@ -168,10 +180,13 @@ export function registerIpcHandlers(
       cursorCaptureStartTimeMs = Date.now()
       sampleCursorPoint()
       cursorCaptureInterval = setInterval(sampleCursorPoint, CURSOR_SAMPLE_INTERVAL_MS)
+      console.log('Cursor capture started')
     } else {
       stopCursorCapture()
       pendingCursorSamples = [...activeCursorSamples]
+      const sampleCount = pendingCursorSamples.length
       activeCursorSamples = []
+      console.log(`Cursor capture stopped. Moved ${sampleCount} samples to pending.`)
     }
 
     const source = selectedSource || { name: 'Screen' }
@@ -183,10 +198,12 @@ export function registerIpcHandlers(
   ipcMain.handle('get-cursor-telemetry', async (_, videoPath?: string) => {
     const targetVideoPath = videoPath ?? currentVideoPath
     if (!targetVideoPath) {
+      console.log('get-cursor-telemetry: No video path provided')
       return { success: true, samples: [] }
     }
 
     const telemetryPath = `${targetVideoPath}.cursor.json`
+    console.log(`Loading cursor telemetry from: ${telemetryPath}`)
     try {
       const content = await fs.readFile(telemetryPath, 'utf-8')
       const parsed = JSON.parse(content)
@@ -206,10 +223,12 @@ export function registerIpcHandlers(
         })
         .sort((a: CursorTelemetryPoint, b: CursorTelemetryPoint) => a.timeMs - b.timeMs)
 
+      console.log(`Loaded ${samples.length} cursor telemetry samples`)
       return { success: true, samples }
     } catch (error) {
       const nodeError = error as NodeJS.ErrnoException
       if (nodeError.code === 'ENOENT') {
+        console.log(`Cursor telemetry file not found: ${telemetryPath} (this is normal for videos that weren't recorded with cursor tracking)`)
         return { success: true, samples: [] }
       }
       console.error('Failed to load cursor telemetry:', error)

@@ -41,9 +41,23 @@ export function LaunchWindow() {
   };
   const [selectedSource, setSelectedSource] = useState("Screen");
   const [hasSelectedSource, setHasSelectedSource] = useState(false);
+  const [electronAvailable, setElectronAvailable] = useState(false);
 
   useEffect(() => {
+    const checkElectronAPI = () => {
+      const available = typeof window.electronAPI !== 'undefined';
+      setElectronAvailable(available);
+      if (!available) {
+        console.error('Electron API is not available. Make sure you are running the app in Electron, not in a regular browser.');
+      }
+      return available;
+    };
+
     const checkSelectedSource = async () => {
+      if (!checkElectronAPI()) {
+        return;
+      }
+
       if (window.electronAPI) {
         const source = await window.electronAPI.getSelectedSource();
         if (source) {
@@ -69,6 +83,11 @@ export function LaunchWindow() {
   };
 
   const openVideoFile = async () => {
+    if (!window.electronAPI) {
+      alert("Electron API is not available. Please make sure you're running the app in Electron, not in a regular browser.");
+      return;
+    }
+
     const result = await window.electronAPI.openVideoFilePicker();
     
     if (result.cancelled) {
@@ -92,6 +111,26 @@ export function LaunchWindow() {
       window.electronAPI.hudOverlayClose();
     }
   };
+
+  if (!electronAvailable) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-transparent">
+        <div
+          className="w-full max-w-[500px] mx-auto px-4 py-3 rounded-2xl"
+          style={{
+            background: 'linear-gradient(135deg, rgba(28,28,36,0.97) 0%, rgba(18,18,26,0.96) 100%)',
+            backdropFilter: 'blur(16px) saturate(140%)',
+            WebkitBackdropFilter: 'blur(16px) saturate(140%)',
+            border: '1px solid rgba(255,0,0,0.3)',
+          }}
+        >
+          <p className="text-red-400 text-sm text-center">
+            ⚠️ Electron API not available. Please run the app using <code className="bg-black/30 px-2 py-1 rounded">npm run dev</code> and wait for the Electron window to open. Do not open it in a regular browser.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full h-full flex items-center bg-transparent">

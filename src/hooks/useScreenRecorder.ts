@@ -70,15 +70,24 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
     return Math.round(BITRATE_BASE * highFrameRateBoost);
   };
 
-  const stopRecording = useRef(() => {
+  const stopRecording = useRef(async () => {
     if (mediaRecorder.current?.state === "recording") {
+      // Stop recording state FIRST to move cursor samples to pending
+      if (window.electronAPI) {
+        try {
+          await window.electronAPI.setRecordingState(false);
+          console.log('Recording state set to false, cursor samples moved to pending');
+        } catch (error) {
+          console.error('Failed to set recording state:', error);
+        }
+      }
+      
+      setRecording(false);
+      
       if (stream.current) {
         stream.current.getTracks().forEach(track => track.stop());
       }
       mediaRecorder.current.stop();
-      setRecording(false);
-
-      window.electronAPI?.setRecordingState(false);
     }
   });
 
@@ -106,15 +115,25 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
 
   const startRecording = async () => {
     try {
+      if (!window.electronAPI) {
+        alert("Electron API is not available. Please make sure you're running the app in Electron, not in a regular browser.");
+        console.error("window.electronAPI is undefined. Make sure Electron is running and the preload script is loaded.");
+        return;
+      }
+
       const selectedSource = await window.electronAPI.getSelectedSource();
       if (!selectedSource) {
         alert("Please select a source to record");
         return;
       }
 
+      console.log('Starting recording with source:', selectedSource);
+
+      // Electron requires chromeMediaSource and chromeMediaSourceId in the video constraints
       const mediaStream = await (navigator.mediaDevices as any).getUserMedia({
         audio: false,
         video: {
+          // @ts-ignore - Electron-specific API
           mandatory: {
             chromeMediaSource: CHROME_MEDIA_SOURCE,
             chromeMediaSourceId: selectedSource.id,
@@ -124,6 +143,12 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
             minFrameRate: MIN_FRAME_RATE,
           },
         },
+      }).catch((error: any) => {
+        console.error('getUserMedia error:', error);
+        console.error('Error name:', error.name);
+        console.error('Error message:', error.message);
+        console.error('Error constraint:', error.constraint);
+        throw new Error(`Failed to get media stream: ${error.message || error.name || 'Unknown error'}`);
       });
       stream.current = mediaStream;
       if (!stream.current) {
@@ -156,10 +181,22 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
       );
       
       chunks.current = [];
-      const recorder = new MediaRecorder(stream.current, {
-        mimeType,
-        videoBitsPerSecond,
-      });
+      
+      // Check if MediaRecorder supports the mime type
+      if (!MediaRecorder.isTypeSupported(mimeType)) {
+        throw new Error(`MediaRecorder does not support ${mimeType}. Please check your browser/Electron version.`);
+      }
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream.current, {
+          mimeType,
+          videoBitsPerSecond,
+        });
+      } catch (error: any) {
+        throw new Error(`Failed to create MediaRecorder: ${error?.message || 'Unknown error'}`);
+      }
+
       mediaRecorder.current = recorder;
       recorder.ondataavailable = e => {
         if (e.data && e.data.size > 0) chunks.current.push(e.data);
@@ -193,13 +230,37 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
           console.error('Error saving recording:', error);
         }
       };
-      recorder.onerror = () => setRecording(false);
-      recorder.start(RECORDER_TIMESLICE_MS);
-      startTime.current = Date.now();
-      setRecording(true);
-      window.electronAPI?.setRecordingState(true);
-    } catch (error) {
+      recorder.onerror = (event: any) => {
+        console.error('MediaRecorder error:', event);
+        setRecording(false);
+        alert('Recording error occurred. Please try again.');
+      };
+      
+      try {
+        recorder.start(RECORDER_TIMESLICE_MS);
+        startTime.current = Date.now();
+        setRecording(true);
+        
+        // Start cursor telemetry capture
+        if (window.electronAPI) {
+          try {
+            await window.electronAPI.setRecordingState(true);
+            console.log('Cursor telemetry capture started');
+          } catch (error) {
+            console.error('Failed to start cursor telemetry capture:', error);
+            // Don't fail recording if telemetry fails
+          }
+        }
+        
+        console.log('Recording started successfully');
+      } catch (error: any) {
+        console.error('Failed to start MediaRecorder:', error);
+        throw new Error(`Failed to start MediaRecorder: ${error?.message || 'Unknown error'}`);
+      }
+    } catch (error: any) {
       console.error('Failed to start recording:', error);
+      const errorMessage = error?.message || error?.toString() || 'Unknown error occurred';
+      alert(`Failed to start recording: ${errorMessage}\n\nPlease check:\n1. Screen recording permissions are granted\n2. A source is selected\n3. No other app is using the screen capture`);
       setRecording(false);
       if (stream.current) {
         stream.current.getTracks().forEach(track => track.stop());
@@ -209,7 +270,13 @@ export function useScreenRecorder(): UseScreenRecorderReturn {
   };
 
   const toggleRecording = () => {
-    recording ? stopRecording.current() : startRecording();
+    if (recording) {
+      stopRecording.current().catch(error => {
+        console.error('Error stopping recording:', error);
+      });
+    } else {
+      startRecording();
+    }
   };
 
   return { recording, toggleRecording };

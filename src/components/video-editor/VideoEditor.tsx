@@ -98,9 +98,27 @@ export default function VideoEditor() {
 
     try {
       const url = new URL(fileUrl);
-      return decodeURIComponent(url.pathname);
+      let pathname = decodeURIComponent(url.pathname);
+      
+      // Handle Windows paths: file:///C:/Users/... -> C:\Users\...
+      // The pathname will be /C:/Users/... on Windows
+      if (pathname.match(/^\/[a-zA-Z]:/)) {
+        // Remove leading slash and convert forward slashes to backslashes for Windows
+        pathname = pathname.substring(1).replace(/\//g, '\\');
+      } else if (pathname.match(/^\/[^\/]/)) {
+        // Unix-style: remove leading slash but keep forward slashes
+        pathname = pathname.substring(1);
+      }
+      
+      return pathname;
     } catch {
-      return fileUrl.replace(/^file:\/\//, '');
+      // Fallback: try to extract path manually
+      let path = fileUrl.replace(/^file:\/\//, '');
+      // Handle Windows: file:///C:/... -> C:\...
+      if (path.match(/^\/[a-zA-Z]:/)) {
+        path = path.substring(1).replace(/\//g, '\\');
+      }
+      return path;
     }
   };
 
